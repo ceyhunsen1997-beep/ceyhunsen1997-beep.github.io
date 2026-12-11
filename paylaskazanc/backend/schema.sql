@@ -5,8 +5,9 @@ create table public.requests(
  id uuid primary key default gen_random_uuid(),
  buyer uuid not null default auth.uid() references auth.users(id),
  name text not null check(char_length(name) between 2 and 120),
- category text not null check(category in ('Ev yaşam','Beyaz eşya','Mobilya','Diğer')),
+ category text not null check(category in ('Ev yaşam','Beyaz eşya','Mobilya','Giyim','Spor','Diğer')),
  price bigint not null check(price between 100 and 1000000000),
+ product_url text not null default '' check(char_length(product_url)<=1000 and (product_url='' or product_url ~ '^https://[A-Za-z0-9]')),
  status text not null default 'open' check(status in ('open','reserved','cancelled')),
  created_at timestamptz not null default now()
 );
@@ -37,13 +38,33 @@ alter table public.offers enable row level security;
 alter table public.reservations enable row level security;
 revoke all on public.requests,public.offers,public.reservations from anon,authenticated;
 grant select on public.requests,public.offers,public.reservations to authenticated;
-grant insert(name,category,price) on public.requests to authenticated;
+grant insert(name,category,price,product_url) on public.requests to authenticated;
 grant insert(request_id,source,discount,permission_declared) on public.offers to authenticated;
 create policy request_read on public.requests for select to authenticated using(status='open' or buyer=auth.uid() or exists(select 1 from public.reservations z where z.request_id=requests.id and z.seller=auth.uid()));
 create policy request_create on public.requests for insert to authenticated with check(buyer=auth.uid() and status='open');
 create policy offer_read on public.offers for select to authenticated using(seller=auth.uid() or exists(select 1 from public.requests r where r.id=offers.request_id and r.buyer=auth.uid()));
 create policy offer_create on public.offers for insert to authenticated with check(seller=auth.uid() and not verified and exists(select 1 from public.requests r where r.id=offers.request_id and r.status='open' and r.buyer<>auth.uid()));
 create policy reservation_read on public.reservations for select to authenticated using(buyer=auth.uid() or seller=auth.uid());
+-- Serialize offer creation with reservation to prevent offers on a closed request.
+create function public.guard_offer() returns trigger
+language plpgsql security definer set search_path='' as $
+declare r public.requests%rowtype;
+begin
+ select * into r from public.requests where id=new.request_id for update;
+ if not found or r.status<>'open' or r.buyer=new.seller then raise exception 'Request unavailable'; end if;
+ return new;
+end $;
+revoke all on function public.guard_offer() from public,anon,authenticated;
+create trigger guard_offer before insert on public.offers for each row execute function public.guard_offer();
+create function public.cancel_request(p_request uuid) returns void
+language plpgsql security definer set search_path='' as $
+begin
+ if auth.uid() is null then raise exception 'Not authorized'; end if;
+ update public.requests set status='cancelled' where id=p_request and buyer=auth.uid() and status='open';
+ if not found then raise exception 'Request unavailable'; end if;
+end $;
+revoke all on function public.cancel_request(uuid) from public,anon;
+grant execute on function public.cancel_request(uuid) to authenticated;
 create function public.reserve_pilot(p_offer uuid,p_months int) returns uuid
 language plpgsql security definer set search_path='' as $$
 declare o public.offers%rowtype; r public.requests%rowtype; s bigint; e bigint; f bigint; c bigint; z uuid;
