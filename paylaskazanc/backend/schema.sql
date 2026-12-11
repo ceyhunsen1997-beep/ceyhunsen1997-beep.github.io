@@ -39,10 +39,10 @@ revoke all on public.requests,public.offers,public.reservations from anon,authen
 grant select on public.requests,public.offers,public.reservations to authenticated;
 grant insert(name,category,price) on public.requests to authenticated;
 grant insert(request_id,source,discount,permission_declared) on public.offers to authenticated;
-create policy request_read on public.requests for select to authenticated using(status='open' or buyer=auth.uid() or exists(select 1 from public.reservations z where z.request_id=id and z.seller=auth.uid()));
+create policy request_read on public.requests for select to authenticated using(status='open' or buyer=auth.uid() or exists(select 1 from public.reservations z where z.request_id=requests.id and z.seller=auth.uid()));
 create policy request_create on public.requests for insert to authenticated with check(buyer=auth.uid() and status='open');
-create policy offer_read on public.offers for select to authenticated using(seller=auth.uid() or exists(select 1 from public.requests r where r.id=request_id and r.buyer=auth.uid()));
-create policy offer_create on public.offers for insert to authenticated with check(seller=auth.uid() and not verified and exists(select 1 from public.requests r where r.id=request_id and r.status='open' and r.buyer<>auth.uid()));
+create policy offer_read on public.offers for select to authenticated using(seller=auth.uid() or exists(select 1 from public.requests r where r.id=offers.request_id and r.buyer=auth.uid()));
+create policy offer_create on public.offers for insert to authenticated with check(seller=auth.uid() and not verified and exists(select 1 from public.requests r where r.id=offers.request_id and r.status='open' and r.buyer<>auth.uid()));
 create policy reservation_read on public.reservations for select to authenticated using(buyer=auth.uid() or seller=auth.uid());
 create function public.reserve_pilot(p_offer uuid,p_months int) returns uuid
 language plpgsql security definer set search_path='' as $$
